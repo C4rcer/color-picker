@@ -9,7 +9,7 @@ const forcedTab = params.has("tab") ? Number(params.get("tab")) : null;
 
 const DEFAULTS = {
   history: [],
-  settings: { format: "hex", lowercase: false },
+  settings: { ...Color.DEFAULT_SETTINGS },
   contrast: { fg: null, bg: null },
   stats: { picks: 0 },
 };
@@ -18,6 +18,7 @@ let selected = null; // the color in the big card: the latest pick, or a history
 let newest = null;
 let toastTimer = 0;
 let clearArmed = 0;
+const copiedTimers = new WeakMap(); // format row -> the timer that takes its check mark away again
 
 const show = (color, format) => Color.format(color, format, state.settings);
 
@@ -26,8 +27,7 @@ const show = (color, format) => Color.format(color, format, state.settings);
 async function load() {
   const got = await browser.storage.local.get(DEFAULTS);
   const history = (Array.isArray(got.history) ? got.history : []).map(Color.normalizeHex).filter(Boolean);
-  const settings = { ...DEFAULTS.settings, ...(got.settings || {}) };
-  if (!Color.FORMATS.includes(settings.format)) settings.format = "hex";
+  const settings = Color.cleanSettings(got.settings);
   const c = got.contrast || {};
   const contrast = { fg: Color.normalizeHex(c.fg), bg: Color.normalizeHex(c.bg) };
   state = { history, settings, contrast, stats: { picks: (got.stats && got.stats.picks) || 0 } };
@@ -54,7 +54,9 @@ function render() {
   if (has) {
     $("bigSwatch").style.background = selected;
     for (const row of document.querySelectorAll(".value")) {
-      row.querySelector(".v").textContent = show(selected, row.dataset.format);
+      const text = show(selected, row.dataset.format);
+      row.querySelector(".v").textContent = text;
+      row.title = "Copy " + text; // in full: a long variable name can be cut short in the row
       row.classList.toggle("is-default", row.dataset.format === state.settings.format);
     }
   }
@@ -135,14 +137,10 @@ async function copy(text, row) {
     ok = false;
   }
   toast(ok ? "✓ Copied " + text : "Could not copy " + text);
-  if (ok && row) {
-    const act = row.querySelector(".act");
+  if (ok && row) { // the row's copy sign turns into a check mark for a moment
     row.classList.add("copied");
-    act.textContent = "Copied";
-    setTimeout(() => {
-      row.classList.remove("copied");
-      act.textContent = "Copy";
-    }, 1300);
+    clearTimeout(copiedTimers.get(row));
+    copiedTimers.set(row, setTimeout(() => row.classList.remove("copied"), 1300));
   }
 }
 

@@ -56,7 +56,7 @@
   let flash = null; // { text, color } shown in the label right after a pick
   let hinted = false; // the how-to line was shown for this session
   let raisedAt = 0; // when the overlay was last moved to the top of the top layer
-  let settings = { format: "hex", lowercase: false };
+  let settings = Color.cleanSettings();
 
   // ------------------------------------------------------------------ overlay
 
@@ -605,8 +605,7 @@
     build();
     listen();
     browser.storage.local.get({ settings }).then((got) => {
-      settings = { format: "hex", lowercase: false, ...(got.settings || {}) };
-      if (!Color.FORMATS.includes(settings.format)) settings.format = "hex";
+      settings = Color.cleanSettings(got.settings);
       if (active && !flash) requestDraw();
     }, () => {});
     gen++;

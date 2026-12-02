@@ -1,8 +1,8 @@
 # Pipette: Color Picker & Eyedropper
 
 Firefox add-on (desktop) that picks any pixel on a page with a zoomed loupe,
-copies it as HEX, RGB or HSL, keeps a history and checks WCAG contrast between
-two picked colors. Free, every feature unlocked, no ads, no tracking, optional
+copies it as HEX, RGB, HSL, HSV, OKLCH or a CSS variable line, keeps a history
+and checks WCAG contrast between two picked colors. Free, every feature unlocked, no ads, no tracking, optional
 Ko-fi tip.
 
 Why this one: people search AMO for a color picker a lot, and the choice is thin.
@@ -24,8 +24,11 @@ Desktop only: see [Android](#android).
   keeps the picker open for the next color.
 - **Keyboard**: `Alt+Shift+C` starts (and stops) picking; arrow keys move one
   screen pixel (ten with Shift), Enter picks, Esc or a right-click cancels.
-- **Formats**: HEX, RGB, HSL. The default is set in the popup or the options
-  page; the popup always offers all three. Optional lower-case HEX.
+- **Formats**: HEX, RGB, HSL, HSV (the HSB of design tools), OKLCH, and a CSS
+  variable line (`--color: #3B82F6;`) with a name of your own and the color as
+  HEX, RGB, HSL or OKLCH. The default is set in the popup or the options page;
+  the popup always offers all six. Optional lower-case HEX. See
+  [OKLCH text](#oklch-text) for how many decimals it gets.
 - **History**: the last 30 colors, newest first, no repeats. Clicking one copies
   it again.
 - **Contrast check**: WCAG 2 ratio between two colors with pass/fail for AA and
@@ -70,6 +73,40 @@ Things that were measured in Firefox 147 while building it:
 - `layout.css.devPixelsPerPx = 1.6` really gives 1.579 (Firefox snaps to
   `60 / whole number`). The screenshot script uses 1.5, which is exact.
 
+## OKLCH text
+
+`oklch()` is the one format where rounding matters. Written the way most
+people write it (`oklch(62.3% 0.188 259.8)`: one decimal, three, one), more
+than one color in five (22%) comes back from a browser a step or more off in
+some channel, up to 9 steps of 255 where a channel is close to 0. For a tool
+whose point is the exact pixel, that is not good enough.
+
+So `shared/color.js` writes the fewest decimals that still give the very same
+color back: it tries 1/3/1, then 2/4/2, 3/5/3 and 4/6/4 decimals, converts each
+text back to sRGB and stops at the first that lands within 0.4 of an 8-bit step
+in every channel (0.5 would do; the rest is room for a browser that does the
+sums in another order). 71% of all colors keep the short form, nearly all the
+rest need 2/4/2, one in 400 needs 3/5/3, none needs more; the longest text is
+30 characters. Grays get `0` for chroma and hue.
+
+Measured, not assumed: in Firefox 147 every one of the 16,777,216 colors was
+painted on a canvas from its text and read back, and all came out as the color
+they were made from. The numbers themselves agree with Firefox's own
+`color-mix(in oklch, ...)` to its sixth digit. The E2E repeats both on 5,832
+colors, and also shows that the short rounding alone gets 2,458 of those wrong.
+
+Chrome is the limit of that promise. The same canvas test in Chrome 153 gives
+155,034 colors (0.9%) back one step off in one channel, never more. That is
+mostly Chrome's own conversion, not the rounding: with eight decimals it still
+misses 75,421, and its CSS engine puts `oklch()` of `#017008` at red 0.897
+where Firefox and the reference sums say 1. The short rounding misses
+3,738,424 there (22%). So: exact in Firefox, within one step in Chrome, and
+nothing Pipette writes can do better there.
+
+HSL and HSV stay whole numbers, the way they are usually written. Those are
+not exact either (`hsl(217, 91%, 60%)` is `#3C83F6`, not `#3B82F6`); HEX, RGB
+and OKLCH are the formats to use when the exact color matters.
+
 ## Privacy and permissions
 
 - `activeTab`, `scripting`, `storage`. No host permissions, so Firefox shows no
@@ -109,7 +146,7 @@ src/                       everything that ships
   content/picker.js        the in-page loupe (injected on demand)
   popup/                   toolbar popup: pick button, formats, history, contrast
   options/                 copy format, shortcut help, history, support
-  shared/color.js          hex/rgb/hsl and WCAG maths (classic script, used everywhere)
+  shared/color.js          hex/rgb/hsl/hsv/oklch, settings clean-up and WCAG maths (classic script, used everywhere)
   shared/support.*         Ko-fi pill + one-time milestone card: a rating ask first, tips later (from the template)
   shared/more-addons.*     "More free add-ons" card + rate link (same file in every add-on; set `live: true` as listings are approved)
 store-assets/listing.json  AMO listing text, category, Ko-fi contributions_url
@@ -119,16 +156,21 @@ tools/release.py           build / lint / submit / status / contrib / screenshot
 ```
 
 Storage keys (`browser.storage.local`): `history` (up to 30 `#RRGGBB` strings,
-newest first), `settings` (`format`, `lowercase`), `contrast` (`fg`, `bg`, both
-null while it follows the latest picks), `stats` (`picks`, for the milestone
-card), `supportNudge`.
+newest first), `settings` (`format`, `lowercase`, `varName`, `varFormat`; read
+through `cleanSettings()`, so settings saved by an older version are fine),
+`contrast` (`fg`, `bg`, both null while it follows the latest picks), `stats`
+(`picks`, for the milestone card), `supportNudge`.
+
+The popup is 384px wide and, with 30 colors, the contrast check and six format
+rows, 580px tall. Firefox shows a popup up to 600px and scrolls the rest, so
+anything added to it has to find its room first (the E2E checks the height).
 
 ## Develop and test
 
 ```powershell
 python tools/release.py lint                 # build + web-ext lint the zip (expect 0/0/0)
 python -m pip install selenium pillow        # once, ideally in a venv, for the tests
-python tests/e2e_firefox.py                  # 187 checks in headless Firefox, about 4 min
+python tests/e2e_firefox.py                  # 233 checks in headless Firefox, about 4 min
 python tests/e2e_firefox.py main             # one session only: main dpr2 dpr125 dpr175 rfp fpp
 python tests/screenshots.py                  # regenerate store screenshots
 ```
@@ -148,7 +190,10 @@ inside a scroll box with the picker open, including a click right after the
 scroll; a half-pixel scroll offset; a cross-origin frame; the loupe not showing
 up in its own screenshot; page hover styles staying out; arrow keys, Enter,
 Esc, right-click, the shortcut as a toggle; the page seeing no mouse events;
-formats and lower-case HEX; history order; contrast numbers against a second
+all six formats as the pick default and from the popup rows, lower-case HEX,
+the CSS variable's name and value; HSV against Python's `colorsys`, OKLCH
+against Firefox's own color engine; the popup's height with everything
+showing; history order; contrast numbers against a second
 implementation of the WCAG formula; the milestone card and its opt-out; a
 strict CSP page, a page that blocks copy events, a plain http page, a page
 add-ons can not enter; `privacy.resistFingerprinting` and canvas randomization.

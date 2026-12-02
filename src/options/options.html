@@ -20,9 +20,28 @@
         <label class="choice"><input type="radio" name="format" value="hex"><span class="choice-name">HEX</span><span class="choice-eg mono" data-eg="hex"></span></label>
         <label class="choice"><input type="radio" name="format" value="rgb"><span class="choice-name">RGB</span><span class="choice-eg mono" data-eg="rgb"></span></label>
         <label class="choice"><input type="radio" name="format" value="hsl"><span class="choice-name">HSL</span><span class="choice-eg mono" data-eg="hsl"></span></label>
+        <label class="choice"><input type="radio" name="format" value="hsv"><span class="choice-name">HSV</span><span class="choice-eg mono" data-eg="hsv"></span></label>
+        <label class="choice"><input type="radio" name="format" value="oklch"><span class="choice-name">OKLCH</span><span class="choice-eg mono" data-eg="oklch"></span></label>
+        <label class="choice"><input type="radio" name="format" value="var"><span class="choice-name">CSS variable</span><span class="choice-eg mono" data-eg="var"></span></label>
       </div>
       <label class="check"><input type="checkbox" id="lowercase"> Lower-case HEX <span class="muted mono" id="lowerEg"></span></label>
-      <p class="muted">The popup always offers all three, whatever you choose here.</p>
+      <div class="var-row">
+        <span class="var-pair">
+          <label for="varName">CSS variable name</label>
+          <span class="var-name mono"><span aria-hidden="true">--</span><input type="text" id="varName" class="mono" maxlength="40" size="14" spellcheck="false" autocomplete="off" autocapitalize="off"></span>
+        </span>
+        <span class="var-pair">
+          <label for="varFormat">with the color as</label>
+          <select id="varFormat">
+            <option value="hex">HEX</option>
+            <option value="rgb">RGB</option>
+            <option value="hsl">HSL</option>
+            <option value="oklch">OKLCH</option>
+          </select>
+        </span>
+      </div>
+      <p class="muted">The popup always offers all six, whatever you choose here.</p>
+      <p class="muted">HSV is what design tools also call HSB; it is not something CSS understands. OKLCH is written with as few decimals as it takes for Firefox to show the exact same color again, so some colors have more digits than others.</p>
     </section>
 
     <section class="card-block">

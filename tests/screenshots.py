@@ -210,24 +210,20 @@ def main():
         time.sleep(0.3)
         fmt_path = OUT / "_format.png"
         driver.find_element(By.ID, "format").find_element(By.XPATH, "./ancestor::section").screenshot(str(fmt_path))
-        keys_path = OUT / "_keys.png"
-        driver.find_element(By.ID, "shortcut").find_element(By.XPATH, "./ancestor::section").screenshot(str(keys_path))
 
         backdrop = fit(base).convert("RGBA")
         backdrop = Image.alpha_composite(backdrop, Image.new("RGBA", backdrop.size, (20, 20, 43, 150)))
         c_img, pad = card(Image.open(contrast_path), radius=18, scale=1.18)
-        f_img, _ = card(Image.open(fmt_path), radius=18, scale=0.86)
-        k_img, _ = card(Image.open(keys_path), radius=18, scale=0.86)
+        fmt = Image.open(fmt_path)
+        # Six formats make this card tall: it gets the whole height of the picture, less a margin.
+        f_img, _ = card(fmt, radius=18, scale=min(0.86, (H - 72) / fmt.height))
         gap = 26
-        right_h = (f_img.height - 2 * pad) + gap + (k_img.height - 2 * pad)
         total_w = (c_img.width - 2 * pad) + gap + (f_img.width - 2 * pad)
         x_l = (W - total_w) // 2
         x_r = x_l + (c_img.width - 2 * pad) + gap
         shot = backdrop.copy()
         shot.alpha_composite(c_img, (x_l - pad, (H - (c_img.height - 2 * pad)) // 2 - pad))
-        top_r = (H - right_h) // 2
-        shot.alpha_composite(f_img, (x_r - pad, top_r - pad))
-        shot.alpha_composite(k_img, (x_r - pad, top_r + (f_img.height - 2 * pad) + gap - pad))
+        shot.alpha_composite(f_img, (x_r - pad, (H - (f_img.height - 2 * pad)) // 2 - pad))
         shot.convert("RGB").save(OUT / "3-contrast.png")
     finally:
         driver.quit()

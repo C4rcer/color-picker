@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="../shared/support.css">
 </head>
 <body>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute"><symbol id="iCopy" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M5.75 5.75h7.5v7.5h-7.5zM10.25 5.5V2.75h-7.5v7.5H5.5"/></symbol></svg>
   <header>
     <span class="brand"><img src="../icons/icon.svg" alt="" width="18" height="18"> Pipette</span>
     <a class="support-pill" data-support title="Free forever, no ads, no tracking. Tips keep it maintained."><span class="heart">&#x2665;</span> Support</a>
@@ -24,19 +25,25 @@
     <div id="current" class="card" hidden>
       <div id="bigSwatch" aria-hidden="true"></div>
       <div class="values">
-        <button class="value" type="button" data-format="hex" title="Copy as HEX"><span class="k">HEX</span><span class="v"></span><span class="act">Copy</span></button>
-        <button class="value" type="button" data-format="rgb" title="Copy as RGB"><span class="k">RGB</span><span class="v"></span><span class="act">Copy</span></button>
-        <button class="value" type="button" data-format="hsl" title="Copy as HSL"><span class="k">HSL</span><span class="v"></span><span class="act">Copy</span></button>
+        <button class="value" type="button" data-format="hex"><span class="k">HEX</span><span class="v"></span><span class="act" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#iCopy"/></svg></span></button>
+        <button class="value" type="button" data-format="rgb"><span class="k">RGB</span><span class="v"></span><span class="act" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#iCopy"/></svg></span></button>
+        <button class="value" type="button" data-format="hsl"><span class="k">HSL</span><span class="v"></span><span class="act" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#iCopy"/></svg></span></button>
+        <button class="value" type="button" data-format="hsv"><span class="k">HSV</span><span class="v"></span><span class="act" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#iCopy"/></svg></span></button>
+        <button class="value" type="button" data-format="oklch"><span class="k">OKLCH</span><span class="v"></span><span class="act" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#iCopy"/></svg></span></button>
+        <button class="value" type="button" data-format="var"><span class="k">VAR</span><span class="v"></span><span class="act" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#iCopy"/></svg></span></button>
       </div>
     </div>
     <p id="empty" class="empty" hidden>No colors yet. Press the button above, then click anywhere on the page. The color is copied right away.</p>
 
     <div class="row">
-      <span class="row-label" id="formatLabel">Picks are copied as</span>
+      <span class="row-label" id="formatLabel">A pick copies</span>
       <div class="seg" id="format" role="radiogroup" aria-labelledby="formatLabel">
         <button type="button" role="radio" data-format="hex">HEX</button>
         <button type="button" role="radio" data-format="rgb">RGB</button>
         <button type="button" role="radio" data-format="hsl">HSL</button>
+        <button type="button" role="radio" data-format="hsv" title="HSV, which design tools also call HSB">HSV</button>
+        <button type="button" role="radio" data-format="oklch">OKLCH</button>
+        <button type="button" role="radio" data-format="var" title="A CSS variable line, ready to paste into a stylesheet">VAR</button>
       </div>
     </div>
 
