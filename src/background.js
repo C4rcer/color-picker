@@ -1,7 +1,8 @@
-// Event page. Three jobs:
+// Event page. Four jobs:
 //   1. start the picker in a tab (popup button or keyboard shortcut),
 //   2. take the screenshot the picker reads pixels from,
-//   3. keep the history of picked colors.
+//   3. keep the history of picked colors,
+//   4. read the colors a page's styles use, when the popup asks for them.
 // The only access to pages is activeTab: Firefox grants it for the tab the user
 // opened the popup on, or pressed the shortcut on, and takes it away on navigation.
 "use strict";
@@ -30,6 +31,40 @@ async function startPicking(tabId, toggle) {
   } catch (e) {
     // about: pages, addons.mozilla.org, the PDF viewer, reader view: Firefox
     // lets no add-on in there, with or without activeTab.
+    return { ok: false, error: "blocked", detail: String((e && e.message) || e) };
+  }
+}
+
+/**
+ * The colors the tab's page uses in its styles, most used first (content/scan.js
+ * does the reading). Asked for by the popup, which only exists after the user
+ * clicked the toolbar button on that tab: that click is what lets Pipette in.
+ */
+async function scanColors(tabId) {
+  let tab = null;
+  try {
+    tab = tabId != null
+      ? await browser.tabs.get(tabId)
+      : (await browser.tabs.query({ active: true, currentWindow: true }))[0];
+  } catch {
+    tab = null;
+  }
+  if (!tab) return { ok: false, error: "no-tab" };
+  try {
+    const out = await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["content/scan.js"] });
+    const first = out && out[0];
+    // Firefox's own pages (about:addons, the PDF viewer) do not always refuse: some answer with nothing at all.
+    if (!first || (first.result == null && !first.error)) return { ok: false, error: "blocked" };
+    const res = first.result;
+    if (!res || !res.ok || !Array.isArray(res.colors)) return { ok: false, error: "unsupported" };
+    let host = "";
+    try {
+      host = new URL(tab.url).hostname.replace(/^www\./, "");
+    } catch {
+      host = ""; // a local file, or no address to read: the popup has its own name for that
+    }
+    return { ok: true, colors: res.colors, total: res.total, partial: !!res.partial, elements: res.elements, ms: res.ms, host };
+  } catch (e) {
     return { ok: false, error: "blocked", detail: String((e && e.message) || e) };
   }
 }
@@ -118,6 +153,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       return capture(sender, msg.dpr);
     case "pipette:picked": // from the picker
       return savePick(msg.hex);
+    case "pipette:scan": // from the popup
+      return scanColors(Number.isInteger(msg.tabId) ? msg.tabId : null);
     default:
       return undefined;
   }

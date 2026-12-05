@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pipette scan page</title>
+<!--
+  For the "This page" list: every color here is known, and so is every color
+  that must NOT be reported (hidden, never drawn, or inside another site's frame).
+  See-through colors are chosen so that the mixed result is a whole number.
+  ?many=1 adds 40 more colors, ?big=30000 adds that many elements.
+-->
+<style>
+  html { background: #FFFFFF; }
+  body { margin: 0; color: #222222; font: 16px/1.4 system-ui, sans-serif; }
+  p { margin: 0; }
+  iframe { border: 0; display: block; }
+  input { border: 0; background: none; }
+  #hero { background: #0B5FFF; color: #FFFFFF; padding: 20px; }
+  #faded { opacity: 0.5; }                                   /* white at half strength on the hero: #85AFFF */
+  #card { background: #F0F0F0; border: 2px solid #D9480F; margin: 20px; padding: 10px; }
+  #soft { color: rgba(0, 0, 0, 0.5); }                       /* on the card: #787878 */
+  #line { border-bottom: 1px solid rgba(0, 0, 0, 0.2); height: 10px; }  /* on the card: #C0C0C0 */
+  #glass { background: rgba(255, 0, 0, 0.2); height: 20px; } /* on the white page: #FFCCCC */
+  #gone { display: none; color: #FF00FF; background: #00FFFF; }
+  #ghost { visibility: hidden; background: #ABCDEF; }
+  #back { visibility: visible; color: #7B2CBF; }
+  #notext { color: #FF1493; height: 4px; }
+  #zero { width: 0; height: 0; background: #BADA55; }
+  #ok { color: oklch(62.3% 0.188 259.8); }                   /* #3B82F6 */
+  #mixed { color: color-mix(in srgb, #FF0000 20%, #0000FF); } /* #3300CC */
+  #grad { height: 40px; background-image: linear-gradient(#112233, #445566); }
+  #gt { background-image: linear-gradient(90deg, #F72585, #4CC9F0); -webkit-background-clip: text; background-clip: text;
+        -webkit-text-fill-color: transparent; color: #AAAAAA; }
+  #field { color: #005F73; }
+  #tick { color: #00FF7F; }
+  .thrice { color: #9D0208; }
+  .box2 { background: #FFBA08; height: 12px; margin: 2px 0; }
+  #edge { border: 1px solid #9D0208; }
+</style>
+</head>
+<body>
+  <div id="hero"><h1>Hero title in white</h1><p id="faded">Faded white text</p></div>
+  <p>Body text in the page's main color. It is the longest text on the page by far, so that this color is the most used text
+     color: the quick brown fox jumps over the lazy dog, and then it does so again, and once more for good measure, until
+     there is no doubt left which color most of the words on this page are written in.</p>
+  <div id="card"><p id="soft">Soft text</p><div id="line"></div></div>
+  <div id="glass"></div>
+  <div id="gone">Never shown</div>
+  <div id="ghost"><span id="back">Shown again inside a hidden box</span></div>
+  <div id="notext"></div>
+  <div id="zero"></div>
+  <p id="ok">A color written as oklch</p>
+  <p id="mixed">A color mixed by the browser</p>
+  <div id="grad"></div>
+  <p id="gt">Text filled with a gradient</p>
+  <input id="field" value="typed text"> <input id="tick" type="checkbox">
+  <p><span class="thrice">one</span> <span class="thrice">two</span> <span class="thrice">three</span></p>
+  <div class="box2"></div><div class="box2" id="edge"></div>
+  <svg id="art" width="60" height="30"><rect width="30" height="30" fill="#E63946" stroke="#1D3557" stroke-width="2"/><circle cx="45" cy="15" r="10" fill="#E63946"/></svg>
+  <svg id="sprite" width="0" height="0" style="position:absolute"><symbol id="s"><path fill="#A1B2C3" d="M0 0h10v10z"/></symbol><rect width="5" height="5" fill="#C3B2A1"/></svg>
+  <div id="openHost"></div>
+  <div id="closedHost"></div>
+  <iframe id="same" src="scan-frame.html" width="200" height="40" title="same site"></iframe>
+  <iframe id="other" width="200" height="40" title="another site"></iframe>
+  <div id="extra"></div>
+<script>
+  document.getElementById("openHost").attachShadow({ mode: "open" }).innerHTML = '<p style="color:#2A9D8F;margin:0">open shadow text</p>';
+  document.getElementById("closedHost").attachShadow({ mode: "closed" }).innerHTML = '<p style="color:#E9C46A;margin:0">closed shadow text</p>';
+  // Another origin (same server, other host name): its colors can not be read, and must not be guessed.
+  const otherHost = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
+  document.getElementById("other").src = location.protocol + "//" + otherHost + ":" + location.port + "/frame.html";
+  const q = new URLSearchParams(location.search);
+  const extra = document.getElementById("extra");
+  if (q.has("many")) {
+    for (let i = 0; i < 40; i++) {
+      const d = document.createElement("div");
+      d.style.cssText = "width:10px;height:10px;float:left;background:#" + (0x400000 + i * 0x000501).toString(16).toUpperCase();
+      extra.append(d);
+    }
+  }
+  if (q.has("big")) {
+    const parts = [];
+    const n = Number(q.get("big")) || 30000;
+    for (let i = 0; i < n; i++) parts.push("<span>w" + i + " </span>");
+    extra.innerHTML = parts.join("");
+  }
+</script>
+</body>
+</html>

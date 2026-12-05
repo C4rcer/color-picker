@@ -44,6 +44,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.firefox.service import Service
+from selenium.webdriver.support.ui import Select
 
 ROOT = Path(__file__).resolve().parents[1]
 ADDON_ID = "pipette-color-picker@c4rcer"
@@ -132,6 +133,11 @@ class Fx:
         opts.set_preference("media.volume_scale", "0.0")
         opts.set_preference("extensions.webextensions.uuids", json.dumps({ADDON_ID: UUID}))
         opts.set_preference("network.dns.localDomains", PLAIN_HOST)
+        self.downloads = Path(tempfile.mkdtemp(prefix="pipette-dl-"))  # where exported palettes land
+        opts.set_preference("browser.download.folderList", 2)
+        opts.set_preference("browser.download.dir", str(self.downloads))
+        opts.set_preference("browser.download.useDownloadDir", True)
+        opts.set_preference("browser.download.alwaysOpenPanel", False)
         for k, v in (prefs or {}).items():
             opts.set_preference(k, v)
         self.d = webdriver.Firefox(options=opts, service=Service(service_args=["--allow-system-access"]))
@@ -147,6 +153,7 @@ class Fx:
 
     def quit(self):
         self.d.quit()
+        shutil.rmtree(self.downloads, ignore_errors=True)
 
     # ---- windows
     def to_page(self):
@@ -195,6 +202,21 @@ class Fx:
           const b = document.querySelector("browser.webextension-popup-browser");
           return b && b.currentURI ? b.currentURI.spec : null;
         """)
+
+    def in_popup(self, code):
+        """Run code inside the real popup panel (its window is `content`) and hand back what it returns."""
+        self.to_page()
+        with self.d.context("chrome"):
+            return self.d.execute_async_script("""
+              const done = arguments[arguments.length - 1];
+              const b = document.querySelector("browser.webextension-popup-browser");
+              if (!b) return done("no popup");
+              const mm = b.messageManager;
+              const name = "pipette-test-" + Math.random();
+              mm.addMessageListener(name, function once(m) { mm.removeMessageListener(name, once); done(m.data); });
+              mm.loadFrameScript("data:," + encodeURIComponent(
+                "sendAsyncMessage(" + JSON.stringify(name) + ", (() => { try { " + arguments[0] + " } catch (e) { return 'ERR ' + e; } })());"), false);
+            """, code)
 
     def close_popup_panel(self):
         self.chrome("""
@@ -406,7 +428,13 @@ def session_main(unpacked):
         wait(lambda: d.find_element(By.ID, "empty").is_displayed())
         check("popup starts empty with a how-to", d.find_element(By.ID, "empty").is_displayed()
               and not d.find_element(By.ID, "current").is_displayed()
-              and not d.find_element(By.ID, "historySection").is_displayed())
+              and not d.find_element(By.ID, "swatches").is_displayed())
+        check("the list under it is on History, with This page and Palettes next to it",
+              [(b.text, b.get_attribute("aria-selected")) for b in d.find_elements(By.CSS_SELECTOR, "#tabs button")]
+              == [("HISTORY", "true"), ("THIS PAGE", "false"), ("PALETTES", "false")]
+              and d.find_element(By.ID, "listNote").text == "Colors you pick are kept here."
+              and not d.find_element(By.ID, "clear").is_displayed() and not d.find_element(By.ID, "saveWrap").is_displayed(),
+              [(b.text, b.get_attribute("aria-selected")) for b in d.find_elements(By.CSS_SELECTOR, "#tabs button")])
         check("popup shows the shortcut", wait(lambda: d.find_element(By.ID, "shortcut").text == "Alt+Shift+C"),
               d.find_element(By.ID, "shortcut").text)
         check("popup has the Ko-fi pill",
@@ -758,8 +786,8 @@ def session_main(unpacked):
               hist[:4] == [WHITE, "#000000", "#10B981", "#123456"] and len(hist) == len(set(hist)), hist[:6])
         fx.to_ext()
         d.get(f"{EXT}/popup/popup.html?tab={tab_id}")
-        wait(lambda: len(d.find_elements(By.CSS_SELECTOR, "#history .swatch")) == len(hist))
-        sw = d.find_elements(By.CSS_SELECTOR, "#history .swatch")
+        wait(lambda: len(d.find_elements(By.CSS_SELECTOR, "#swatches .swatch")) == len(hist))
+        sw = d.find_elements(By.CSS_SELECTOR, "#swatches .swatch")
         check("popup shows every history color in order",
               [s.get_attribute("data-hex") for s in sw] == hist, len(sw))
         check("contrast check uses the last two picks", d.find_element(By.ID, "ratio").text == "21.00:1",
@@ -772,7 +800,7 @@ def session_main(unpacked):
 
         fx.clear_clipboard()
         fx.to_ext()
-        d.find_element(By.CSS_SELECTOR, '#history .swatch[data-hex="#10B981"]').click()
+        d.find_element(By.CSS_SELECTOR, '#swatches .swatch[data-hex="#10B981"]').click()
         check("clicking a history color copies it", wait(lambda: fx.clipboard() == "#10B981", 3), fx.clipboard())
         fx.to_ext()
         check("with a visible confirmation", "Copied #10B981" in d.find_element(By.ID, "toast").text
@@ -808,7 +836,7 @@ def session_main(unpacked):
               cls == ["pass" if want >= t else "fail" for t in (4.5, 3, 7, 4.5)], cls)
         check("pinned pair is saved", fx.store().get("contrast") == {"fg": "#10B981", "bg": WHITE}, fx.store().get("contrast"))
         fx.to_ext()
-        d.find_element(By.CSS_SELECTOR, '#history .swatch[data-hex="#123456"]').click()
+        d.find_element(By.CSS_SELECTOR, '#swatches .swatch[data-hex="#123456"]').click()
         d.find_element(By.ID, "slotBg").click()
         want = contrast_ratio("#10B981", "#123456")
         check("Background slot takes the selected color",
@@ -832,7 +860,7 @@ def session_main(unpacked):
         wait(lambda: fx.store()["settings"]["format"] == "oklch", 3)
         fx.clear_clipboard()
         fx.to_ext()
-        d.find_element(By.CSS_SELECTOR, '#history .swatch[data-hex="#123456"]').click()
+        d.find_element(By.CSS_SELECTOR, '#swatches .swatch[data-hex="#123456"]').click()
         check("a history color is then copied as OKLCH", wait(lambda: fx.clipboard() == "oklch(31.9% 0.072 251.2)", 3), fx.clipboard())
         fx.to_ext()
         d.find_element(By.CSS_SELECTOR, '#format button[data-format="oklch"]').send_keys(Keys.ARROW_RIGHT)
@@ -908,6 +936,10 @@ def session_main(unpacked):
         check("copy on a plain http page", wait(lambda: fx.clipboard() == "#123456", 3), fx.clipboard())
         wait(lambda: not fx.overlay(), 4)
 
+        # ---- the colors a page uses, and named palettes
+        check_page_colors(fx)
+        check_palettes(fx, fx.downloads)
+
         # ---- a page Firefox keeps add-ons out of
         fx.to_page()
         d.get("about:addons")
@@ -918,6 +950,12 @@ def session_main(unpacked):
         check("popup explains when a page is off limits",
               wait(lambda: d.find_element(By.ID, "pickError").is_displayed(), 4) is True
               and "doesn't let add-ons" in d.find_element(By.ID, "pickError").text, d.find_element(By.ID, "pickError").text)
+        d.find_element(By.ID, "tabPage").click()
+        check("and so does its 'This page' list",
+              wait(lambda: d.find_element(By.ID, "listNote").text
+                   == "Firefox doesn't let add-ons read this page. Open a regular website and try again.", 4) is True
+              and not d.find_element(By.ID, "swatches").is_displayed(), d.find_element(By.ID, "listNote").text)
+        fx.to_ext()
         fx.shortcut()
         check("shortcut on such a page flags the toolbar button",
               wait(lambda: fx.api("return await browser.action.getBadgeText({});") == "!", 3))
@@ -960,6 +998,8 @@ def session_screen(unpacked, tag, prefs, stripes):
                 check(f"{tag}: half-pixel scroll offset", got == STRIPES[int(y - top) % 4], f"{got} top={top}")
             fx.scroll(0, 0)
         fx.stop()
+        if prefs.get("privacy.resistFingerprinting"):
+            scan_exact(fx, tag)
     finally:
         fx.quit()
 
@@ -979,6 +1019,7 @@ def session_fpp(unpacked):
         check("fpp: picker starts", fx.start())
         accuracy(fx, "fpp", stripes=True)
         fx.stop()
+        scan_exact(fx, "fpp")
     finally:
         fx.quit()
 
@@ -1224,6 +1265,606 @@ def check_formats(fx):
           (out.get("junk"), out.get("none"), out.get("old")))
 
 
+SCAN = f"http://{HOST}/scan-page.html"
+# Every color tests/scan-page.html puts on screen, the mixed ones as they look...
+SCAN_COLORS = {
+    "#FFFFFF", "#222222", "#0B5FFF", "#85AFFF", "#F0F0F0", "#D9480F", "#787878", "#C0C0C0", "#FFCCCC", "#7B2CBF",
+    "#3B82F6", "#3300CC", "#112233", "#445566", "#F72585", "#4CC9F0", "#005F73", "#9D0208", "#FFBA08", "#E63946",
+    "#1D3557", "#2A9D8F", "#E9C46A", "#6A4C93", "#FFF8E7",
+}
+# ...and those that are in its source but never drawn, or belong to another site's frame.
+SCAN_ABSENT = {"#FF00FF", "#00FFFF", "#ABCDEF", "#FF1493", "#BADA55", "#AAAAAA", "#00FF7F", "#A1B2C3", "#C3B2A1", "#663399", "#FFD700"}
+
+
+def grant(fx):
+    """Click the real toolbar button on the page tab (that is what lets Pipette in), then close the popup again."""
+    ok = None
+    for _ in range(3):
+        fx.click_toolbar_button()
+        wait(fx.popup_panel, 5)
+        ok = wait(fx.has_active_tab, 3)
+        time.sleep(0.5)
+        fx.close_popup_panel()
+        wait(lambda: fx.popup_panel() is None, 3)
+        time.sleep(0.3)
+        if ok is True:
+            break
+    return ok is True
+
+
+def page_colors(fx):
+    """Ask for the page's colors the way the popup does."""
+    tab_id = fx.page_tab_id()
+    return fx.api(f"return await browser.runtime.sendMessage({{type: 'pipette:scan', tabId: {tab_id}}});")
+
+
+def open_popup(fx, tab_id):
+    d = fx.d
+    fx.to_ext()
+    d.get(f"{EXT}/popup/popup.html?tab={tab_id}")
+    wait(lambda: d.execute_script("return !!document.querySelector('#tabs [aria-selected=\"true\"]')"), 5)
+    time.sleep(0.3)
+
+
+def shown(fx):
+    fx.to_ext()
+    return fx.d.execute_script("return [...document.querySelectorAll('#swatches .swatch')].map((s) => s.dataset.hex);")
+
+
+def toast_text(fx):
+    fx.to_ext()
+    return fx.d.execute_script("return document.getElementById('toast').textContent;")
+
+
+def tab_on(fx):
+    fx.to_ext()
+    return fx.d.execute_script("return document.querySelector('#tabs [aria-selected=\"true\"]').dataset.list;")
+
+
+def save_to(fx, value):
+    fx.to_ext()
+    Select(fx.d.find_element(By.ID, "saveTo")).select_by_value(value)
+
+
+def scan_exact(fx, tag):
+    """The page-color list under a protection that makes canvases lie: one of its colors goes through a canvas."""
+    fx.to_page()
+    fx.d.get(SCAN)
+    wait(lambda: fx.js("return document.getElementById('same').contentDocument.readyState === 'complete';"), 5)
+    time.sleep(0.4)
+    ok = grant(fx)
+    res = page_colors(fx)
+    got = {c["hex"] for c in res.get("colors", [])} if isinstance(res, dict) else set()
+    check(f"{tag}: the colors of a page are read exactly, the oklch() one included",
+          ok and got == SCAN_COLORS, (ok, sorted(got ^ SCAN_COLORS), res if not got else ""))
+
+
+def check_page_colors(fx):
+    """The popup's "This page" list: the colors a page's styles use."""
+    d = fx.d
+    fx.to_page()
+    d.get(SCAN)
+    wait(lambda: fx.js("return document.getElementById('same').contentDocument.readyState === 'complete' && !!document.getElementById('other').src;"), 5)
+    time.sleep(0.6)
+    picks = fx.picks()
+    history = fx.store().get("history") or []
+    # The settings page hears the popup's requests too: count the ones that ask for a page's colors.
+    fx.to_ext()
+    d.get(f"{EXT}/options/options.html")
+    d.execute_script("window.scans = 0; browser.runtime.onMessage.addListener((m) => { if (m && m.type === 'pipette:scan') window.scans++; });")
+    fx.js("""window.seenChanges = 0;
+             new MutationObserver((l) => { window.seenChanges += l.length; })
+               .observe(document, {subtree: true, childList: true, attributes: true, characterData: true});""")
+    check("page colors: no access to the page before the toolbar button is clicked", fx.has_active_tab() is False)
+
+    # ---- the real popup panel
+    fx.click_toolbar_button()
+    wait(fx.popup_panel, 5)
+    wait(fx.has_active_tab, 3)
+    time.sleep(0.8)
+    first = fx.in_popup("const d = content.document;"
+                        "return [d.querySelector('#tabs [aria-selected=\"true\"]').dataset.list, d.querySelectorAll('#swatches .swatch').length];")
+    fx.to_ext()
+    check("the popup opens on the history and asks nothing about the page by itself",
+          first == ["history", len(history)] and d.execute_script("return window.scans") == 0, (first, len(history)))
+    fx.in_popup("content.document.getElementById('tabPage').click(); return true;")
+    got = wait(lambda: (lambda v: v if isinstance(v, list) and v else None)(
+        fx.in_popup("return [...content.document.querySelectorAll('#swatches .swatch')].map((s) => s.dataset.hex);")), 6)
+    check("real popup: 'This page' lists the colors of the page behind it",
+          isinstance(got, list) and set(got) == SCAN_COLORS, sorted(set(got or []) ^ SCAN_COLORS))
+    fx.to_ext()
+    check("and that was the one request for them", d.execute_script("return window.scans") == 1, d.execute_script("return window.scans"))
+    fx.close_popup_panel()
+    wait(lambda: fx.popup_panel() is None, 3)
+
+    # ---- what is found, and what is left out
+    tab_id = fx.page_tab_id()
+    res = page_colors(fx)
+    colors = res.get("colors", []) if isinstance(res, dict) else []
+    by = {c["hex"]: c for c in colors}
+    check("every color the page draws is found, and no other", set(by) == SCAN_COLORS and res.get("total") == len(SCAN_COLORS),
+          (sorted(set(by) ^ SCAN_COLORS), res.get("total") if isinstance(res, dict) else res))
+    check("hidden and never-drawn elements, templates of an icon sheet and a checkbox's text color are left out",
+          not (set(by) & SCAN_ABSENT), sorted(set(by) & SCAN_ABSENT))
+    check("a frame from another site is not read, a frame of the same site is",
+          "#663399" not in by and "#FFD700" not in by and by.get("#6A4C93", {}).get("text") == 1 and by.get("#FFF8E7", {}).get("bg") == 2,
+          (by.get("#6A4C93"), by.get("#FFF8E7")))
+    check("see-through colors are given as they look: on the background behind them, and faded by opacity",
+          {"#787878", "#C0C0C0", "#FFCCCC", "#85AFFF"} <= set(by) and "#000000" not in by and "#FF0000" not in by)
+    check("oklch() and color-mix() come out as the color Firefox paints", "#3B82F6" in by and "#3300CC" in by)
+    check("text in open and in closed shadow roots is found", by.get("#2A9D8F", {}).get("text") == 1 and by.get("#E9C46A", {}).get("text") == 1)
+    check("gradient stops count as backgrounds; text made see-through for a gradient is not a text color",
+          by.get("#F72585", {}).get("bg") == 1 and by.get("#4CC9F0", {}).get("bg") == 1 and by.get("#112233", {}).get("bg") == 1 and "#AAAAAA" not in by)
+    check("uses are counted by kind",
+          by.get("#9D0208") == {"hex": "#9D0208", "text": 3, "bg": 0, "border": 1, "shape": 0}
+          and by.get("#FFBA08", {}).get("bg") == 2 and by.get("#E63946", {}).get("shape") == 2 and by.get("#1D3557", {}).get("shape") == 1
+          and by.get("#D9480F", {}).get("border") == 1 and by.get("#005F73", {}).get("text") == 1, by.get("#9D0208"))
+    order = [c["hex"] for c in colors]
+    check("the list is ordered by how much of the page a color covers: the page background first, thin lines late",
+          order[:1] == ["#FFFFFF"] and order.index("#0B5FFF") < order.index("#D9480F") and order.index("#222222") < order.index("#C0C0C0"),
+          order[:8])
+    check("the address is only used for a name to suggest", res.get("host") == "127.0.0.1", res.get("host") if isinstance(res, dict) else res)
+    check("reading changed nothing on the page", fx.js("return window.seenChanges") == 0, fx.js("return window.seenChanges"))
+
+    # ---- in the popup
+    open_popup(fx, tab_id)
+    d.find_element(By.ID, "tabPage").click()
+    wait(lambda: len(shown(fx)) == len(SCAN_COLORS), 6)
+    check("popup: the swatches are the page's colors, in that order", shown(fx) == order, shown(fx)[:6])
+    titles = {s.get_attribute("data-hex"): s.get_attribute("title") for s in d.find_elements(By.CSS_SELECTOR, "#swatches .swatch")}
+    dot = "·"
+    check("each swatch says how the page uses its color",
+          titles.get("#9D0208") == f"#9D0208 {dot} 3 texts, 1 border" and titles.get("#FFBA08") == f"#FFBA08 {dot} 2 backgrounds"
+          and titles.get("#E63946") == f"#E63946 {dot} 2 shapes" and titles.get("#2A9D8F") == f"#2A9D8F {dot} 1 text",
+          (titles.get("#9D0208"), titles.get("#E63946")))
+    check("no note and no cut-off message for a page of 25 colors",
+          not d.find_element(By.ID, "listNote").is_displayed() and "most used" not in toast_text(fx), toast_text(fx))
+    fx.clear_clipboard()
+    fx.to_ext()
+    d.find_element(By.CSS_SELECTOR, '#swatches .swatch[data-hex="#0B5FFF"]').click()
+    check("clicking one copies it", wait(lambda: fx.clipboard() == "#0B5FFF", 3), fx.clipboard())
+    fx.to_ext()
+    check("and puts it in the big card, without adding it to the history",
+          d.find_element(By.CSS_SELECTOR, '.value[data-format="rgb"] .v').text == "rgb(11, 95, 255)"
+          and d.find_element(By.CSS_SELECTOR, '#swatches .swatch[data-hex="#0B5FFF"]').get_attribute("aria-pressed") == "true"
+          and fx.picks() == picks and (fx.store().get("history") or []) == history)
+
+    # ---- the page's colors as a palette
+    fx.to_ext()
+    groups = d.execute_script("return [...document.querySelectorAll('#saveTo optgroup')].map((g) => [g.label, [...g.children].map((o) => o.value)]);")
+    check("'Save to palette' offers the selected color and the whole list",
+          groups == [["Add #0B5FFF to", ["one:new"]], ["Add all 25 colors listed here to", ["all:new"]]], groups)
+    save_to(fx, "all:new")
+    name = wait(lambda: (lambda e: e if e.is_displayed() else None)(d.find_element(By.ID, "paletteName")), 3)
+    check("a new palette of a page's colors is named after the site, ready to be changed",
+          bool(name) and name.get_attribute("value") == "127.0.0.1" and d.switch_to.active_element.get_attribute("id") == "paletteName"
+          and not d.find_element(By.ID, "listHead").is_displayed(), name.get_attribute("value") if name else None)
+    name.send_keys("Scan page", Keys.ENTER)  # the suggestion is selected, so typing replaces it
+    made = wait(lambda: next((p for p in fx.store().get("palettes") or [] if p["name"] == "Scan page"), None), 4)
+    check("saving it keeps all 25 colors in the page's order", bool(made) and made["colors"] == order, made)
+    check("and the popup shows the new palette", tab_on(fx) == "palettes" and shown(fx) == order
+          and toast_text(fx) == '✓ Saved "Scan page" with 25 colors', (tab_on(fx), toast_text(fx)))
+
+    # ---- a second click reads the page again
+    fx.js("document.querySelector('body > p').style.color = '#0A0B0C';")
+    fx.to_ext()
+    d.find_element(By.ID, "tabPage").click()
+    wait(lambda: len(shown(fx)) == len(SCAN_COLORS), 6)
+    fx.to_ext()
+    d.find_element(By.ID, "tabPage").click()
+    again = wait(lambda: (lambda s: s if "#0A0B0C" in s else None)(shown(fx)), 6)
+    check("a second click on 'This page' reads the page again", bool(again) and "#222222" not in again, again and again[:5])
+
+    # ---- more colors than fit
+    fx.to_page()
+    d.get(SCAN + "?many=1")
+    time.sleep(0.6)
+    check("a new page needs a new click on the toolbar button", fx.has_active_tab() is False and grant(fx))
+    total = page_colors(fx).get("total")
+    open_popup(fx, tab_id)
+    d.find_element(By.ID, "tabPage").click()
+    wait(lambda: len(shown(fx)) == 30, 6)
+    many = shown(fx)
+    check("a page with more colors shows the 30 that cover most, and says so",
+          len(many) == 30 and total == 65 and toast_text(fx) == "65 colors here, the 30 most used are shown", (len(many), total, toast_text(fx)))
+    pid = made["id"] if made else "none"
+    fresh = [c for c in many if c not in order]
+    save_to(fx, f"all:{pid}")
+    full = wait(lambda: (lambda p: p if p and len(p["colors"]) == 30 else None)(
+        next((p for p in fx.store().get("palettes") or [] if p["id"] == pid), None)), 4)
+    check("a list added to a palette brings only the colors it does not have yet",
+          len(fresh) == 5 and bool(full) and full["colors"] == order + fresh and toast_text(fx) == '✓ Added 5 colors to "Scan page"',
+          (toast_text(fx), len(fresh)))
+    # A palette with room for two more.
+    almost = ["#A0%02X%02X" % (i, 255 - i) for i in range(28)]
+    fx.api("const g = await browser.storage.local.get({palettes: []});"
+           f"g.palettes.push({{id: 'almost', name: 'Almost', colors: {json.dumps(almost)}}}); await browser.storage.local.set(g); return true;")
+    wait(lambda: fx.d.execute_script("return [...document.querySelectorAll('#saveTo option')].some((o) => o.value === 'all:almost');"), 3)
+    save_to(fx, "all:almost")
+    topped = wait(lambda: (lambda p: p if p and len(p["colors"]) == 30 else None)(
+        next((p for p in fx.store().get("palettes") or [] if p["id"] == "almost"), None)), 4)
+    check("a palette stops at 30 colors, and the popup says how many did not fit",
+          bool(topped) and topped["colors"] == almost + many[:2] and toast_text(fx) == '✓ Added 2, 28 did not fit in "Almost"', toast_text(fx))
+    save_to(fx, "one:almost")
+    check("a full palette says it is full",
+          wait(lambda: toast_text(fx) == '"Almost" is full (30 colors)', 3) is True
+          and len(next(p for p in fx.store()["palettes"] if p["id"] == "almost")["colors"]) == 30, toast_text(fx))
+
+    # ---- a very large page: read up to a limit, and quickly
+    fx.to_page()
+    d.get(SCAN + "?big=30000")
+    wait(lambda: fx.js("return document.getElementById('extra').children.length") == 30000, 15)
+    grant(fx)
+    open_popup(fx, tab_id)
+    t0 = time.time()
+    d.find_element(By.ID, "tabPage").click()
+    wait(lambda: len(shown(fx)) == len(SCAN_COLORS), 8)
+    took = time.time() - t0
+    big = page_colors(fx)
+    check("a page of 30,000 elements is read whole, in well under two seconds",
+          set(shown(fx)) == SCAN_COLORS and took < 2.5 and big.get("partial") is False and big.get("elements", 0) > 30000 and big.get("ms", 9999) < 1500,
+          (round(took, 2), big.get("elements"), big.get("ms"), big.get("partial")))
+    fx.to_page()
+    d.get(SCAN + "?big=130000")
+    wait(lambda: fx.js("return document.getElementById('extra').children.length") == 130000, 30)
+    grant(fx)
+    open_popup(fx, tab_id)
+    d.find_element(By.ID, "tabPage").click()
+    wait(lambda: len(shown(fx)) > 0, 10)
+    huge = page_colors(fx)
+    check("a page beyond the limit is read as far as the limit goes, and the popup says so",
+          huge.get("partial") is True and huge.get("elements", 0) <= 100000 and len(shown(fx)) > 0
+          and toast_text(fx) == "A very large page: only its first part was read", (huge.get("elements"), huge.get("ms"), toast_text(fx)))
+
+    # ---- a dark page without a background of its own
+    fx.to_page()
+    d.get(f"http://{HOST}/scan-dark.html")
+    time.sleep(0.5)
+    grant(fx)
+    dark = page_colors(fx)
+    under = fx.screen_pixel(600, 500)
+    check("see-through text on Firefox's own dark page background is mixed with that background",
+          under == "#1C1B22" and [c["hex"] for c in dark.get("colors", [])] == ["#49494E"], (under, dark.get("colors")))
+
+    # Leave no palette behind.
+    fx.api("await browser.storage.local.remove(['palettes', 'lastPalette']); return true;")
+
+
+def check_palettes(fx, downloads):
+    """Named palettes: made and used in the popup, edited, exported and imported on the settings page."""
+    d = fx.d
+    fx.to_page()
+    d.get(BASE)
+    tab_id = fx.page_tab_id()
+    saved = fx.api("return await browser.storage.local.get(['history', 'contrast', 'palettes', 'lastPalette']);")
+    hist = ["#3B82F6", "#10B981", "#F59E0B", "#123456"]
+    fx.api(f"await browser.storage.local.set({{history: {json.dumps(hist)}, contrast: {{fg: null, bg: null}}}});"
+           "await browser.storage.local.remove(['palettes', 'lastPalette']); return true;")
+
+    def palettes():
+        return fx.store().get("palettes") or []
+
+    def named(name):
+        return next((p for p in palettes() if p["name"] == name), None)
+
+    try:
+        # ---- popup: making palettes
+        open_popup(fx, tab_id)
+        d.find_element(By.ID, "tabPalettes").click()
+        check("palettes: with none yet, the list explains how to make one",
+              "No palettes yet" in d.find_element(By.ID, "listNote").text and not d.find_element(By.ID, "paletteWrap").is_displayed()
+              and d.find_element(By.ID, "manage").is_displayed() and shown(fx) == [], d.find_element(By.ID, "listNote").text)
+        d.find_element(By.ID, "tabHistory").click()
+        groups = d.execute_script("return [...document.querySelectorAll('#saveTo optgroup')].map((g) => [g.label, [...g.children].map((o) => o.value)]);")
+        check("the history offers to save the selected color, or all of it",
+              groups == [["Add #3B82F6 to", ["one:new"]], ["Add all 4 colors listed here to", ["all:new"]]], groups)
+        save_to(fx, "one:new")
+        box = d.find_element(By.ID, "paletteName")
+        check("a new palette asks for a name in place of the list's head, with one suggested",
+              box.is_displayed() and box.get_attribute("value") == "Palette 1" and not d.find_element(By.ID, "listHead").is_displayed()
+              and d.switch_to.active_element.get_attribute("id") == "paletteName", box.get_attribute("value"))
+        box.send_keys(Keys.ESCAPE)
+        check("Esc backs out of it and saves nothing",
+              wait(lambda: not d.find_element(By.ID, "nameForm").is_displayed() and d.find_element(By.ID, "listHead").is_displayed(), 3) is True
+              and palettes() == [])
+        save_to(fx, "one:new")
+        d.find_element(By.ID, "paletteName").send_keys("Brand", Keys.ENTER)
+        brand = wait(lambda: named("Brand"), 4)
+        check("Enter saves the palette with the selected color", bool(brand) and brand["colors"] == ["#3B82F6"] and len(palettes()) == 1, palettes())
+        check("the popup then shows it, and says what it saved",
+              tab_on(fx) == "palettes" and shown(fx) == ["#3B82F6"] and toast_text(fx) == '✓ Saved "Brand" with 1 color', (tab_on(fx), toast_text(fx)))
+        bid = brand["id"] if brand else "none"
+
+        fx.clear_clipboard()
+        fx.to_ext()
+        d.find_element(By.ID, "tabHistory").click()
+        d.find_element(By.CSS_SELECTOR, '#swatches .swatch[data-hex="#10B981"]').click()
+        opts = d.execute_script("return [...document.querySelectorAll('#saveTo optgroup')].map((g) => [...g.children].map((o) => o.textContent));")
+        check("an existing palette is offered by name", opts == [["a new palette...", "Brand"], ["a new palette...", "Brand"]], opts)
+        save_to(fx, f"one:{bid}")
+        check("one color goes into an existing palette",
+              wait(lambda: (named("Brand") or {}).get("colors") == ["#3B82F6", "#10B981"], 3) is True
+              and toast_text(fx) == '✓ Added #10B981 to "Brand"', toast_text(fx))
+        save_to(fx, f"one:{bid}")
+        check("a color that is in it already is not added twice",
+              wait(lambda: toast_text(fx) == 'Already in "Brand"', 3) is True and named("Brand")["colors"] == ["#3B82F6", "#10B981"], toast_text(fx))
+        save_to(fx, "all:new")
+        box = d.find_element(By.ID, "paletteName")
+        check("the next suggested name is the next free number", box.get_attribute("value") == "Palette 2", box.get_attribute("value"))
+        box.send_keys(Keys.ENTER)
+        second = wait(lambda: named("Palette 2"), 4)
+        check("the whole history becomes a palette, in the history's order", bool(second) and second["colors"] == hist, second)
+        fx.to_ext()
+        d.find_element(By.ID, "tabHistory").click()
+        save_to(fx, f"all:{bid}")
+        check("a list added to a palette only brings what is not in it yet",
+              wait(lambda: (named("Brand") or {}).get("colors") == hist, 3) is True and toast_text(fx) == '✓ Added 2 colors to "Brand"',
+              (toast_text(fx), named("Brand")))
+        save_to(fx, f"all:{bid}")
+        check("and says so when there is nothing left to add", wait(lambda: toast_text(fx) == 'All of them are in "Brand" already', 3), toast_text(fx))
+        save_to(fx, "one:new")
+        box = d.find_element(By.ID, "paletteName")
+        box.send_keys("x" * 60, Keys.ENTER)
+        check("a name is cut at 40 characters", wait(lambda: named("x" * 40), 4) is not None and not named("x" * 41), [p["name"] for p in palettes()])
+        fx.to_ext()
+        d.find_element(By.ID, "tabHistory").click()
+        save_to(fx, "one:new")
+        box = d.find_element(By.ID, "paletteName")
+        box.send_keys(Keys.CONTROL, "a")
+        box.send_keys(Keys.DELETE, Keys.ENTER)
+        check("an empty name gets the next free number", wait(lambda: named("Palette 4"), 4) is not None, [p["name"] for p in palettes()])
+
+        # ---- popup: looking at palettes
+        fx.to_ext()
+        names = d.execute_script("return [...document.getElementById('paletteSel').options].map((o) => o.textContent);")
+        check("the Palettes list has a menu of all palettes", names == ["Brand", "Palette 2", "x" * 40, "Palette 4"], names)
+        Select(d.find_element(By.ID, "paletteSel")).select_by_value(bid)
+        check("choosing one shows its colors and is remembered",
+              wait(lambda: shown(fx) == hist, 3) is True and wait(lambda: fx.store().get("lastPalette") == bid, 3) is True, shown(fx))
+        fx.clear_clipboard()
+        fx.to_ext()
+        d.find_element(By.CSS_SELECTOR, '#swatches .swatch[data-hex="#F59E0B"]').click()
+        check("a palette color is copied with a click", wait(lambda: fx.clipboard() == "#F59E0B", 3), fx.clipboard())
+        fx.to_ext()
+        check("and shown in the big card", d.find_element(By.CSS_SELECTOR, '.value[data-format="rgb"] .v').text == "rgb(245, 158, 11)")
+        check("in the Palettes list there is 'Manage' instead of 'Save to palette' and 'Clear'",
+              d.find_element(By.ID, "manage").is_displayed() and not d.find_element(By.ID, "saveWrap").is_displayed()
+              and not d.find_element(By.ID, "clear").is_displayed())
+        open_popup(fx, tab_id)
+        check("a reopened popup starts on the history again", tab_on(fx) == "history" and shown(fx) == hist)
+        d.find_element(By.ID, "tabPalettes").click()
+        check("and its Palettes list shows the palette that was open last",
+              shown(fx) == hist and d.execute_script("return document.getElementById('paletteSel').value") == bid)
+        d.find_element(By.ID, "tabHistory").click()
+        d.find_element(By.ID, "tabHistory").send_keys(Keys.ARROW_LEFT)
+        check("the arrow keys walk the three lists and wrap around",
+              tab_on(fx) == "palettes" and d.switch_to.active_element.get_attribute("id") == "tabPalettes", tab_on(fx))
+        tabs_room = d.execute_script("""
+          const t = [...document.querySelectorAll('#tabs button')].map((b) => b.getBoundingClientRect());
+          const head = document.getElementById('listHead').getBoundingClientRect();
+          return {oneLine: new Set(t.map((r) => Math.round(r.top))).size === 1, head: head.height,
+                  wide: document.documentElement.scrollWidth > document.documentElement.clientWidth};""")
+        check("the list's head stays one low line", tabs_room["oneLine"] and tabs_room["head"] <= 22 and tabs_room["wide"] is False, tabs_room)
+
+        # ---- Manage: over to the settings page, at its palettes
+        before = set(d.window_handles)
+        fx.to_ext()
+        d.find_element(By.ID, "manage").click()
+        new = wait(lambda: next(iter(set(d.window_handles) - before), None), 5)
+        check("'Manage' opens the settings page", bool(new))
+        if new:
+            d.switch_to.window(new)
+            wait(lambda: d.execute_script("return document.querySelectorAll('#paletteList .palette').length") == 4, 5)
+            at = wait(lambda: (lambda v: v if v["jump"] is None and (v["top"] < 200 or v["end"]) else None)(d.execute_async_script("""
+              const done = arguments[arguments.length - 1];
+              browser.storage.local.get({jump: null}).then((g) => done({
+                jump: g.jump, top: document.getElementById('palettes').getBoundingClientRect().top, y: window.scrollY,
+                end: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2}));""")), 4)
+            check("scrolled to its palettes", isinstance(at, dict) and at["y"] > 0 and d.current_url.endswith("/options/options.html"), at)
+            d.close()
+            d.switch_to.window(fx.ext)
+
+        # ---- settings page: the list
+        fx.to_ext()
+        d.get(f"{EXT}/options/options.html")
+        wait(lambda: len(d.find_elements(By.CSS_SELECTOR, "#paletteList .palette")) == 4, 5)
+
+        def block(pid):
+            fx.to_ext()
+            return d.find_element(By.CSS_SELECTOR, f'#paletteList .palette[data-id="{pid}"]')
+
+        def chips(pid):
+            fx.to_ext()
+            return d.execute_script("return [...document.querySelectorAll(arguments[0])].map((b) => b.dataset.hex);",
+                                    f'#paletteList .palette[data-id="{pid}"] .pchip-copy')
+
+        def msg():
+            fx.to_ext()
+            return d.find_element(By.ID, "paletteMsg").text
+
+        listed = d.execute_script("""return [...document.querySelectorAll('#paletteList .palette')].map((p) =>
+          [p.querySelector('.palette-name').value, p.querySelector('.palette-count').textContent]);""")
+        check("settings: every palette with its name and how full it is",
+              listed == [["Brand", "4 of 30"], ["Palette 2", "4 of 30"], ["x" * 40, "1 of 30"], ["Palette 4", "1 of 30"]]
+              and not d.find_element(By.ID, "noPalettes").is_displayed(), listed)
+        check("its colors in order, each with its HEX", chips(bid) == hist
+              and [e.text for e in block(bid).find_elements(By.CSS_SELECTOR, ".pchip-copy span")] == hist)
+
+        # rename
+        box = block(bid).find_element(By.CSS_SELECTOR, ".palette-name")
+        box.send_keys(Keys.CONTROL, "a")
+        box.send_keys("Brand colors", Keys.ENTER)
+        check("a palette is renamed in place", wait(lambda: named("Brand colors"), 3) is not None and not named("Brand"), [p["name"] for p in palettes()])
+        box = block(bid).find_element(By.CSS_SELECTOR, ".palette-name")
+        box.send_keys(Keys.CONTROL, "a")
+        box.send_keys(Keys.DELETE, Keys.ENTER)
+        time.sleep(0.5)
+        check("an emptied name falls back to the name it had",
+              named("Brand colors") is not None and block(bid).find_element(By.CSS_SELECTOR, ".palette-name").get_attribute("value") == "Brand colors")
+
+        # remove and add colors
+        block(bid).find_element(By.CSS_SELECTOR, '.pchip-copy[data-hex="#10B981"] + .pchip-x').click()
+        check("the x takes one color out", wait(lambda: named("Brand colors")["colors"] == ["#3B82F6", "#F59E0B", "#123456"], 3), named("Brand colors"))
+        add = block(bid).find_element(By.CSS_SELECTOR, ".palette-add input")
+        add.send_keys("38f", Keys.ENTER)
+        check("a color can be typed in as HEX, short form and without the # included",
+              wait(lambda: named("Brand colors")["colors"] == ["#3B82F6", "#F59E0B", "#123456", "#3388FF"], 3), named("Brand colors"))
+        fx.to_ext()
+        at = d.switch_to.active_element
+        check("and the cursor stays in the box for the next one",
+              at.get_attribute("aria-label") == 'A color to add to "Brand colors", as HEX' and at.get_attribute("value") == "", at.get_attribute("aria-label"))
+        at.send_keys("#3388ff", Keys.ENTER)
+        check("a color that is in the palette already is not added twice",
+              wait(lambda: "is in this palette already" in msg(), 3) is True and len(named("Brand colors")["colors"]) == 4, msg())
+        add = block(bid).find_element(By.CSS_SELECTOR, ".palette-add input")
+        add.send_keys(Keys.CONTROL, "a")
+        add.send_keys("grass", Keys.ENTER)
+        check("something that is no HEX color is refused with a hint",
+              wait(lambda: '"grass" is not a HEX color' in msg(), 3) is True and len(named("Brand colors")["colors"]) == 4, msg())
+        want = ["#3B82F6", "#F59E0B", "#123456", "#3388FF"]
+
+        # copy
+        fx.clear_clipboard()
+        block(bid).find_element(By.CSS_SELECTOR, '.pchip-copy[data-hex="#F59E0B"]').click()
+        check("settings: a click on a color copies it", wait(lambda: fx.clipboard() == "#F59E0B", 3), fx.clipboard())
+        fx.to_ext()
+        check("with the same kind of confirmation as in the popup",
+              d.execute_script("const t = document.getElementById('toast'); return [t.textContent, t.classList.contains('show')];")
+              == ["✓ Copied #F59E0B", True])
+        fx.api("const g = await browser.storage.local.get('settings');"
+               "await browser.storage.local.set({settings: {...g.settings, format: 'rgb', varName: 'ink', varFormat: 'hsl'}}); return true;")
+        wait(lambda: block(bid).find_element(By.CSS_SELECTOR, '.pchip-copy[data-hex="#F59E0B"]').get_attribute("title") == "Copy rgb(245, 158, 11)", 3)
+        block(bid).find_element(By.CSS_SELECTOR, '.pchip-copy[data-hex="#F59E0B"]').click()
+        check("in the copy format that is set", wait(lambda: fx.clipboard() == "rgb(245, 158, 11)", 3), fx.clipboard())
+        fx.clear_clipboard()
+        Select(block(bid).find_element(By.CSS_SELECTOR, ".palette-out")).select_by_value("copy-list")
+        text = wait(lambda: fx.clipboard(), 3) or ""
+        check("'Copy as a list' gives one color per line, in that format",
+              text.replace("\r\n", "\n") == "rgb(59, 130, 246)\nrgb(245, 158, 11)\nrgb(18, 52, 86)\nrgb(51, 136, 255)", text)
+        fx.clear_clipboard()
+        Select(block(bid).find_element(By.CSS_SELECTOR, ".palette-out")).select_by_value("copy-css")
+        css = ("/* Brand colors */\n:root {\n  --brand-colors-1: hsl(217, 91%, 60%);\n  --brand-colors-2: hsl(38, 92%, 50%);\n"
+               "  --brand-colors-3: hsl(210, 65%, 20%);\n  --brand-colors-4: hsl(215, 100%, 60%);\n}\n")
+        text = wait(lambda: fx.clipboard(), 3) or ""
+        check("'Copy as CSS variables' names them after the palette and writes them as the CSS variable format is set",
+              text.replace("\r\n", "\n") == css, text)
+
+        # files
+        def saved_file(name):
+            f = wait(lambda: (lambda p: p if p.exists() and p.stat().st_size > 0 else None)(downloads / name), 8)
+            time.sleep(0.3)
+            return f.read_bytes().decode("utf-8") if f else None
+
+        Select(block(bid).find_element(By.CSS_SELECTOR, ".palette-out")).select_by_value("json")
+        got = saved_file("pipette-brand-colors.json")
+        check("'Save as JSON' writes the palette's name and colors, nothing else",
+              got is not None and json.loads(got) == {"app": "Pipette", "version": 1, "palettes": [{"name": "Brand colors", "colors": want}]}, got)
+        check("and says where the file went", msg() == 'Saved "Brand colors" as pipette-brand-colors.json in your downloads.', msg())
+        Select(block(bid).find_element(By.CSS_SELECTOR, ".palette-out")).select_by_value("css")
+        check("'Save as CSS' writes the same variables to a file", saved_file("pipette-brand-colors.css") == css)
+        Select(block(bid).find_element(By.CSS_SELECTOR, ".palette-out")).select_by_value("gpl")
+        gpl = saved_file("pipette-brand-colors.gpl")
+        check("'Save as GIMP palette' writes a .gpl file with the colors as red, green, blue and their HEX as the name",
+              gpl == "GIMP Palette\nName: Brand colors\nColumns: 0\n#\n 59 130 246\t#3B82F6\n245 158  11\t#F59E0B\n 18  52  86\t#123456\n 51 136 255\t#3388FF\n",
+              gpl)
+        fx.api("const g = await browser.storage.local.get('settings');"
+               "await browser.storage.local.set({settings: {...g.settings, format: 'hex', varName: 'color', varFormat: 'hex'}}); return true;")
+
+        # delete, export all, import
+        fx.to_ext()
+        last = named("Palette 4")["id"]
+        block(last).find_element(By.CSS_SELECTOR, ".palette-delete").click()
+        time.sleep(0.3)
+        check("Delete asks for a second click", named("Palette 4") is not None
+              and block(last).find_element(By.CSS_SELECTOR, ".palette-delete").text == "Click again to delete")
+        block(last).find_element(By.CSS_SELECTOR, ".palette-delete").click()
+        check("the second click deletes the palette", wait(lambda: named("Palette 4") is None and len(palettes()) == 3, 3), [p["name"] for p in palettes()])
+        fx.to_ext()
+        d.find_element(By.ID, "exportPalettes").click()
+        everything = saved_file("pipette-palettes.json")
+        kept = [{"name": p["name"], "colors": p["colors"]} for p in palettes()]
+        check("'Export all' saves every palette in one file", everything is not None and json.loads(everything)["palettes"] == kept and len(kept) == 3,
+              everything and everything[:80])
+        fx.api("await browser.storage.local.set({palettes: []}); return true;")
+        wait(lambda: d.find_element(By.ID, "noPalettes").is_displayed(), 3)
+        check("with no palettes there is nothing to export", d.find_element(By.ID, "exportPalettes").get_attribute("disabled") is not None)
+
+        def choose(path):
+            fx.to_ext()
+            d.execute_script("document.getElementById('importFile').hidden = false;")
+            d.find_element(By.ID, "importFile").send_keys(str(path))
+            d.execute_script("document.getElementById('importFile').hidden = true;")
+
+        choose(downloads / "pipette-palettes.json")
+        check("importing that file brings them all back, names, colors and order",
+              wait(lambda: [{"name": p["name"], "colors": p["colors"]} for p in palettes()] == kept, 4) is True
+              and msg() == "Imported 3 palettes.", msg())
+        choose(downloads / "pipette-palettes.json")
+        check("importing it twice does not double them",
+              wait(lambda: msg() == "3 palettes were here already.", 3) is True and len(palettes()) == 3, msg())
+        junk = downloads / "notes.json"
+        junk.write_text("hello there", encoding="utf-8")
+        choose(junk)
+        check("a file with no palettes in it is refused in plain words",
+              wait(lambda: msg().startswith("No palettes found in that file."), 3) is True and len(palettes()) == 3, msg())
+        plain = downloads / "my-colors.json"
+        plain.write_text('["#ff0000", "#00f", "not a color"]', encoding="utf-8")
+        choose(plain)
+        mine = wait(lambda: named("my-colors"), 3)
+        check("a plain JSON list of HEX colors becomes a palette named after the file, a word in it left out",
+              bool(mine) and mine["colors"] == ["#FF0000", "#0000FF"] and msg() == "Imported 1 palette.", (mine, msg()))
+        fx.to_ext()
+        shapes = d.execute_script("""
+          const P = PipettePalettes;
+          return [P.fromJson('[{"name":"Charcoal","hex":"264653","rgb":[38,70,83]},{"name":"Teal","hex":"#2a9d8f"}]', 'objects'),
+                  P.fromJson('{"Charcoal":"264653","Teal":"2a9d8f"}', 'map'),
+                  P.fromJson('[{"name":"A","colors":["#111111"]},{"colors":[{"hex":"#222222"}]}]', 'two'),
+                  P.fromJson('["hello","world"]', 'words'), P.fromJson('[1,2,3]', 'numbers'), P.fromJson('{}', 'empty')];""")
+        check("other tools' files are read too: a list of color objects, a name-to-hex map, a list of palettes; words and numbers are not",
+              shapes == [[{"name": "objects", "colors": ["#264653", "#2A9D8F"]}], [{"name": "map", "colors": ["#264653", "#2A9D8F"]}],
+                         [{"name": "A", "colors": ["#111111"]}, {"name": "two 2", "colors": ["#222222"]}], None, None, None], shapes)
+
+        # a new, empty palette
+        fx.to_ext()
+        d.find_element(By.ID, "newPaletteName").send_keys("Fresh", Keys.ENTER)
+        fresh = wait(lambda: named("Fresh"), 3)
+        fx.to_ext()
+        at = d.switch_to.active_element
+        check("'Create' makes an empty palette and moves on to its first color",
+              bool(fresh) and fresh["colors"] == [] and at.get_attribute("aria-label") == 'A color to add to "Fresh", as HEX'
+              and d.find_element(By.ID, "newPaletteName").get_attribute("value") == "", at.get_attribute("aria-label"))
+
+        # typing a name while something else changes the palettes (the import gave "Brand colors" a new id)
+        bid = named("Brand colors")["id"]
+        box = block(bid).find_element(By.CSS_SELECTOR, ".palette-name")
+        box.send_keys(" Half")
+        fx.api(f"const g = await browser.storage.local.get('palettes');"
+               f"g.palettes.find((p) => p.name === 'Fresh').colors.push('#ABCDEF'); await browser.storage.local.set(g); return true;")
+        time.sleep(0.6)
+        fx.to_ext()
+        box = d.switch_to.active_element
+        check("a change from elsewhere does not wipe a name that is being typed",
+              box.get_attribute("class") == "palette-name" and box.get_attribute("value") == "Brand colors Half" and chips(fresh["id"]) == [],
+              (box.get_attribute("value"), chips(fresh["id"])))
+        box.send_keys(Keys.ESCAPE)
+        check("it shows once the box is left, and Esc put the old name back",
+              wait(lambda: chips(fresh["id"]) == ["#ABCDEF"], 3) is True and named("Brand colors") is not None and named("Brand colors Half") is None,
+              [p["name"] for p in palettes()])
+
+        # the most there can be
+        fifty = [{"id": f"t{i}", "name": f"Test {i}", "colors": ["#010203"]} for i in range(50)]
+        fx.api(f"await browser.storage.local.set({{palettes: {json.dumps(fifty)}}}); return true;")
+        wait(lambda: len(d.find_elements(By.CSS_SELECTOR, "#paletteList .palette")) == 50, 5)
+        d.find_element(By.ID, "newPaletteName").send_keys("One too many", Keys.ENTER)
+        check("fifty palettes is the most: the next one is refused with a reason",
+              wait(lambda: msg() == "No room for another palette: 50 is the most.", 3) is True and len(palettes()) == 50, msg())
+    finally:
+        saved = saved if isinstance(saved, dict) else {}
+        fx.api(f"await browser.storage.local.set({{history: {json.dumps(saved.get('history') or [])},"
+               f" contrast: {json.dumps(saved.get('contrast') or {'fg': None, 'bg': None})}}});"
+               "await browser.storage.local.remove(['palettes', 'lastPalette', 'jump']); return true;")
+
+
 def check_popup_room(fx, tab_id):
     """Firefox shows a popup up to 600px tall and scrolls the rest. With a full history, the
     contrast check and all six formats showing, this one has to fit. Leaves storage as it found it."""
@@ -1237,10 +1878,10 @@ def check_popup_room(fx, tab_id):
         fx.api(f"await browser.storage.local.set({{history: {json.dumps(colors)}, contrast: {{fg: null, bg: null}},"
                f" settings: {json.dumps(settings)}}}); return true;")
         d.get(f"{EXT}/popup/popup.html?tab={tab_id}")
-        wait(lambda: len(d.find_elements(By.CSS_SELECTOR, "#history .swatch")) == 30, 5)
+        wait(lambda: len(d.find_elements(By.CSS_SELECTOR, "#swatches .swatch")) == 30, 5)
         time.sleep(0.4)
         return d.execute_script("""
-          const sw = [...document.querySelectorAll('#history .swatch')].map((s) => s.getBoundingClientRect());
+          const sw = [...document.querySelectorAll('#swatches .swatch')].map((s) => s.getBoundingClientRect());
           const seg = [...document.querySelectorAll('#format button')].map((b) => Math.round(b.getBoundingClientRect().top));
           const rows = {};
           for (const r of document.querySelectorAll('.value')) {
@@ -1263,6 +1904,26 @@ def check_popup_room(fx, tab_id):
         check("the 30 colors take two rows, each swatch still a 24px target with its gap",
               m["swatchRows"] == 2 and m["pitch"] >= 24, (m["swatchRows"], m["pitch"]))
         check("the format switch stays on one line", m["segOneLine"] is True)
+        # The same room with a full palette on show, and with the name form open.
+        fx.api(f"await browser.storage.local.set({{palettes: [{{id: 'room', name: 'A palette with a rather long name, forty', colors: {json.dumps(colors)}}}]}});"
+               " return true;")
+        fx.to_ext()
+        d.find_element(By.ID, "tabPalettes").click()
+        wait(lambda: len(d.find_elements(By.CSS_SELECTOR, "#swatches .swatch")) == 30, 4)
+        room = d.execute_script("""
+          const head = document.getElementById('listHead').getBoundingClientRect();
+          const parts = [...document.querySelectorAll('#tabs button, #paletteWrap, #manage')].map((n) => n.getBoundingClientRect());
+          return {height: document.body.offsetHeight, wide: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+                  oneLine: parts.every((r) => r.top >= head.top - 1 && r.bottom <= head.bottom + 1 && r.right <= head.right + 1), head: head.height};""")
+        check("with a full palette on show, its long name in the menu, the popup still fits and the head stays one line",
+              room["height"] <= 600 and room["wide"] is False and room["oneLine"] is True, room)
+        d.find_element(By.ID, "tabHistory").click()
+        Select(d.find_element(By.ID, "saveTo")).select_by_value("all:new")
+        wait(lambda: d.find_element(By.ID, "paletteName").is_displayed(), 3)
+        named_h = d.execute_script("return document.body.offsetHeight")
+        check("and with the name form open as well", named_h <= 600, named_h)
+        d.find_element(By.ID, "nameCancel").click()
+        fx.api("await browser.storage.local.remove(['palettes', 'lastPalette']); return true;")
 
         m = measure({"format": "var", "lowercase": False, "varName": long_name, "varFormat": "oklch"})
         line = f"--{long_name}: oklch(71.186% 0.12105 201.017);"

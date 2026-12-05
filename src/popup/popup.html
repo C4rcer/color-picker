@@ -47,12 +47,28 @@
       </div>
     </div>
 
-    <section id="historySection" hidden>
-      <div class="section-head">
-        <h2>History</h2>
-        <button id="clear" class="link-btn" type="button">Clear</button>
+    <!-- One list, three sources: what you picked, what this page uses, or a palette you saved. -->
+    <section id="listSection">
+      <div class="section-head" id="listHead">
+        <div class="tabs" id="tabs" role="tablist" aria-label="Which colors to list">
+          <button type="button" role="tab" id="tabHistory" data-list="history" aria-controls="swatches">History</button>
+          <button type="button" role="tab" id="tabPage" data-list="page" aria-controls="swatches" title="The colors this page's styles use for text, backgrounds, borders and shapes">This page</button>
+          <button type="button" role="tab" id="tabPalettes" data-list="palettes" aria-controls="swatches">Palettes</button>
+        </div>
+        <span class="head-actions">
+          <span class="pick-wrap" id="paletteWrap" hidden><select id="paletteSel" class="mini-select" aria-label="Palette to show"></select></span>
+          <span class="pick-wrap" id="saveWrap" hidden><select id="saveTo" class="mini-select" aria-label="Save to a palette"></select></span>
+          <button id="clear" class="link-btn" type="button" hidden>Clear</button>
+          <button id="manage" class="link-btn" type="button" title="Rename, edit, export and import your palettes" hidden>Manage</button>
+        </span>
       </div>
-      <div id="history" class="swatches"></div>
+      <form id="nameForm" class="name-form" hidden>
+        <input id="paletteName" type="text" maxlength="40" placeholder="Name of the new palette" aria-label="Name of the new palette" autocomplete="off" spellcheck="false">
+        <button type="submit" class="mini-btn">Save</button>
+        <button type="button" id="nameCancel" class="link-btn">Cancel</button>
+      </form>
+      <div id="swatches" class="swatches" role="tabpanel" aria-label="Colors"></div>
+      <p id="listNote" class="muted" hidden></p>
     </section>
 
     <section id="contrastSection" hidden>
@@ -81,6 +97,7 @@
   </main>
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="../shared/color.js"></script>
+  <script src="../shared/palettes.js"></script>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

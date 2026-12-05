@@ -3,9 +3,10 @@
   python tools/release.py build
   python tests/screenshots.py          (needs selenium + pillow)
 
-Writes store-assets/screenshots/{1-loupe,2-popup,3-contrast}.png. The backdrop
-is tests/demo-page.html (a made-up studio site) and the history is seeded with
-example colors so the popup is not empty; nothing here ships in the add-on.
+Writes store-assets/screenshots/{1-loupe,2-popup,3-contrast,4-palettes}.png.
+The backdrop is tests/demo-page.html (a made-up studio site) and the history is
+seeded with example colors so the popup is not empty; nothing here ships in the
+add-on. The fourth picture's page colors are read from the demo page for real.
 The picker itself is started the real way, with the keyboard shortcut.
 """
 import json
@@ -181,7 +182,7 @@ def main():
           return t ? t.id : null;""")
         driver.set_window_size(outer[0], 1000)
         driver.get(f"{EXT}/popup/popup.html?tab={tab_id}")
-        wait(lambda: len(driver.find_elements(By.CSS_SELECTOR, "#history .swatch")) == len(HISTORY), 5)
+        wait(lambda: len(driver.find_elements(By.CSS_SELECTOR, "#swatches .swatch")) == len(HISTORY), 5)
         time.sleep(0.6)
         size = driver.execute_script("return [document.body.offsetWidth, document.body.offsetHeight]")
         print("popup CSS size:", size)
@@ -225,6 +226,47 @@ def main():
         shot.alpha_composite(c_img, (x_l - pad, (H - (c_img.height - 2 * pad)) // 2 - pad))
         shot.alpha_composite(f_img, (x_r - pad, (H - (f_img.height - 2 * pad)) // 2 - pad))
         shot.convert("RGB").save(OUT / "3-contrast.png")
+
+        # ---- 4: the page's colors in the popup, and the palettes on the settings page
+        # The shortcut pressed for picture 1 let Pipette into the demo page, and it has not navigated since.
+        scan = api(f"return await browser.runtime.sendMessage({{type: 'pipette:scan', tabId: {tab_id}}});")
+        if not isinstance(scan, dict) or not scan.get("ok"):
+            sys.exit(f"could not read the demo page's colors: {scan}")
+        found = [c["hex"] for c in scan["colors"]]
+        print("demo page colors:", len(found), found[:12])
+        api(f"""await browser.storage.local.set({{palettes: [
+              {{id: "demo1", name: "meridian.example.com", colors: {json.dumps(found[:12])}}},
+              {{id: "demo2", name: "Sunset poster", colors: ["#FF6B5E", "#FFB627", "#6D2E8C", "#14142B", "#FFF7EC"]}}]}});
+            return true;""")
+        driver.get(f"{EXT}/options/options.html")
+        wait(lambda: len(driver.find_elements(By.CSS_SELECTOR, "#paletteList .palette")) == 2, 5)
+        driver.execute_script(
+            "const st = document.createElement('style');"
+            "st.textContent = '.page { max-width: 520px; padding: 0 } .card-block { margin: 0 }';"
+            "document.head.append(st);")
+        time.sleep(0.4)
+        pal_path = OUT / "_palettes.png"
+        driver.find_element(By.ID, "palettes").screenshot(str(pal_path))
+        driver.get(f"{EXT}/popup/popup.html?tab={tab_id}")
+        wait(lambda: len(driver.find_elements(By.CSS_SELECTOR, "#swatches .swatch")) == len(HISTORY), 5)
+        driver.find_element(By.ID, "tabPage").click()
+        wait(lambda: len(driver.find_elements(By.CSS_SELECTOR, "#swatches .swatch")) == min(30, len(found)), 6)
+        driver.find_element(By.CSS_SELECTOR, f'#swatches .swatch[data-hex="{found[2]}"]').click()
+        time.sleep(1.9)  # let the "Copied" toast leave
+        page_pop = OUT / "_popup_page.png"
+        driver.find_element(By.TAG_NAME, "body").screenshot(str(page_pop))
+
+        backdrop = fit(base).convert("RGBA")
+        backdrop = Image.alpha_composite(backdrop, Image.new("RGBA", backdrop.size, (20, 20, 43, 150)))
+        popup = Image.open(page_pop)
+        p_img, pad = card(popup, radius=14, scale=min(1.0, (H - 24) / popup.height))
+        pal = Image.open(pal_path)
+        room = W - (p_img.width - 2 * pad) - 28 - 2 * 30  # what is left beside the popup, with a margin on both sides
+        l_img, _ = card(pal, radius=18, scale=min(1.0, room / pal.width, (H - 72) / pal.height))
+        shot = backdrop.copy()
+        shot.alpha_composite(l_img, (30 - pad, (H - (l_img.height - 2 * pad)) // 2 - pad))
+        shot.alpha_composite(p_img, (W - p_img.width + pad - 28, 12 - pad))
+        shot.convert("RGB").save(OUT / "4-palettes.png")
     finally:
         driver.quit()
         httpd.shutdown()

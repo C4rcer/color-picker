@@ -44,6 +44,22 @@
       <p class="muted">HSV is what design tools also call HSB; it is not something CSS understands. OKLCH is written with as few decimals as it takes for Firefox to show the exact same color again, so some colors have more digits than others.</p>
     </section>
 
+    <section class="card-block" id="palettes">
+      <h2>Palettes</h2>
+      <p class="muted">Colors you want to keep together, under a name. In the popup, "Save to palette" puts picked colors or a page's colors into one, and the Palettes list shows them. Each palette holds up to 30 colors.</p>
+      <div id="paletteList"></div>
+      <p id="noPalettes" class="muted">No palettes yet.</p>
+      <form id="newPalette" class="palette-new">
+        <input type="text" id="newPaletteName" maxlength="40" placeholder="Name of a new palette" aria-label="Name of a new palette" autocomplete="off" spellcheck="false">
+        <button type="submit" class="plain-btn">Create</button>
+        <span class="grow"></span>
+        <button type="button" class="plain-btn" id="importPalettes" title="Add the palettes from a JSON file">Import...</button>
+        <button type="button" class="plain-btn" id="exportPalettes" title="Save every palette in one JSON file, as a backup or to move to another Firefox">Export all</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+      </form>
+      <p id="paletteMsg" class="muted" role="status" aria-live="polite"></p>
+    </section>
+
     <section class="card-block">
       <h2>Keyboard shortcut</h2>
       <p>Start picking on the current page: <kbd id="shortcut">not set</kbd></p>
@@ -78,7 +94,9 @@
       <a class="more-all" data-more-all>See them all on Firefox Add-ons</a>
     </section>
   </div>
+  <div id="toast" role="status" aria-live="polite"></div>
   <script src="../shared/color.js"></script>
+  <script src="../shared/palettes.js"></script>
   <script type="module" src="options.js"></script>
 </body>
 </html>

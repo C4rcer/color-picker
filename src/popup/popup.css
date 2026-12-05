@@ -65,6 +65,34 @@ section { display: flex; flex-direction: column; gap: 8px; }
 .section-head { display: flex; align-items: baseline; justify-content: space-between; }
 h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 h2 span { font-weight: 500; letter-spacing: 0; text-transform: none; }
+/* The list's head: History, This page, Palettes. Kept as low as the plain
+   "History" heading it replaced, because the popup has no height to give. */
+.tabs { display: flex; gap: 12px; }
+.tabs button {
+  padding: 0 0 2px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer;
+  font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; line-height: 1.4; white-space: nowrap;
+}
+.tabs button:hover { color: var(--fg); }
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.head-actions { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+/* A menu that looks like the link buttons next to it. */
+.pick-wrap { display: inline-flex; align-items: baseline; min-width: 0; color: var(--muted); }
+.pick-wrap::after { content: "\25BE"; margin-left: 2px; font-size: 10px; pointer-events: none; }
+.mini-select {
+  appearance: none; min-width: 0; max-width: 132px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  font: inherit; font-size: 12px; line-height: 1.4; text-decoration: underline; text-overflow: ellipsis;
+}
+.mini-select:hover { color: var(--fg); }
+.mini-select option, .mini-select optgroup { background: var(--bg); color: var(--fg); }
+.mini-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.name-form { display: flex; align-items: center; gap: 8px; }
+.name-form input {
+  flex: 1; min-width: 0; padding: 1px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg);
+  font: inherit; font-size: 12px;
+}
+.name-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mini-btn { padding: 2px 10px; border: 0; border-radius: 6px; background: var(--accent); color: var(--accent-fg); font-size: 12px; font-weight: 650; cursor: pointer; }
+#listNote { padding: 2px 0; }
 /* Fifteen to a row: the 30 colors that are kept take two rows. Each swatch and
    its gap come to a little over 24px, the smallest target WCAG 2.2 asks for. */
 .swatches { display: grid; grid-template-columns: repeat(15, 1fr); gap: 4px; }
